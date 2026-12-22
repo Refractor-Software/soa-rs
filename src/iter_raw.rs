@@ -185,11 +185,11 @@ macro_rules! iter_with_raw {
                 self.iter_raw.count()
             }
 
-            fn last(self) -> Option<Self::Item>
+            fn last(mut self) -> Option<Self::Item>
             where
                 Self: Sized,
             {
-                self.iter_raw.last()
+                self.next_back()
             }
         }
 

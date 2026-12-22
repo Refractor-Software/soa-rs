@@ -518,6 +518,22 @@ fn iterator_last() {
 }
 
 #[test]
+fn into_iter_last_drops_once() {
+    #[derive(Soars, Debug, PartialEq)]
+    struct Owned(Box<u8>);
+
+    let soa = soa![Owned(Box::new(1)), Owned(Box::new(2))];
+    assert_eq!(soa.into_iter().last(), Some(Owned(Box::new(2))));
+}
+
+#[test]
+fn macro_repeat_with_variable_count() {
+    for n in 0..5 {
+        assert_eq!(soa![A; n], Soa::from(vec![A; n].as_slice()));
+    }
+}
+
+#[test]
 fn iterator_nth() {
     let soa: Soa<_> = ABCDE.into_iter().cycle().take(20).collect();
     let vec: Vec<_> = ABCDE.into_iter().cycle().take(20).collect();

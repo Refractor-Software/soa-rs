@@ -355,16 +355,20 @@ macro_rules! soa {
     ($elem:expr; $n:expr) => {
         {
             let elem = $elem;
+            let n = $n;
             let mut out = $crate::Soa::with(elem.clone());
-            out.reserve($n);
+            out.reserve(n);
 
             let mut i = 2;
-            while i < $n {
+            while i < n {
                 out.push(elem.clone());
                 i += 1;
             }
 
-            out.push(elem);
+            if n > 1 {
+                out.push(elem);
+            }
+            out.truncate(n);
             out
         }
     };
