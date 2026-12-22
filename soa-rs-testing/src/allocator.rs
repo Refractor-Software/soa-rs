@@ -1,4 +1,5 @@
-use soa_rs::{Soa, SoaClone, Soars, TryReserveError};
+use serde::de::DeserializeSeed;
+use soa_rs::{Soa, SoaClone, SoaSeed, Soars, TryReserveError, soa};
 use std::{
     alloc::{AllocError, Allocator, Global, Layout},
     cell::{Cell, RefCell},
@@ -228,4 +229,87 @@ fn serialize() {
     let mut soa = Soa::<Test, _>::new_in(Tracking::default());
     soa.push(Test(1));
     assert_eq!(serde_json::to_string(&soa).unwrap(), "[1]");
+}
+
+#[test]
+fn deserialize() {
+    #[derive(Soars, serde::Deserialize)]
+    struct Test(u8);
+
+    let alloc = Tracking::default();
+    let mut json = serde_json::Deserializer::from_str("[1, 2, 3]");
+    let soa: Soa<Test, _> = SoaSeed::new_in(alloc.clone())
+        .deserialize(&mut json)
+        .unwrap();
+    assert_eq!(soa.f0(), [1, 2, 3]);
+    assert_eq!(alloc.0.live.borrow().len(), 1);
+
+    let mut json = serde_json::Deserializer::from_str("[1, true]");
+    let seed = SoaSeed::<Test, _>::new_in(alloc.clone());
+    assert!(seed.deserialize(&mut json).is_err());
+    assert_eq!(alloc.0.live.borrow().len(), 1);
+}
+
+#[test]
+fn from_iter_in() {
+    let alloc = Tracking::default();
+    let array: [Row; 5] = std::array::from_fn(|i| row(i as u8));
+    let cloned = Soa::from_iter_in(array.iter().cloned(), alloc.clone());
+    let moved = Soa::from_iter_in(array, alloc.clone());
+    assert_rows(&cloned, 5);
+    assert_rows(&moved, 5);
+    assert_eq!(alloc.0.allocations.get(), 2);
+
+    let unsized_hint = std::iter::successors(Some(0), |i| (*i < 9).then_some(i + 1));
+    assert_rows(&Soa::from_iter_in(unsized_hint.map(row), alloc), 10);
+}
+
+#[test]
+fn macro_in() {
+    #[derive(Soars, Debug, PartialEq)]
+    #[soa_derive(Debug, PartialEq)]
+    struct NotClone(u8);
+
+    let alloc = Tracking::default();
+    let none: [Soa<Row, _>; 3] = [
+        soa![in alloc.clone()],
+        soa![in alloc.clone();],
+        soa![in alloc.clone(); row(0); 0],
+    ];
+    assert!(none.iter().all(|soa| soa.is_empty()));
+    assert_eq!(alloc.0.allocations.get(), 0);
+
+    assert_rows(&soa![in alloc.clone(); row(0), row(1), row(2),], 3);
+    assert_eq!(soa![in alloc.clone(); NotClone(7); 1].f0(), [7]);
+    for n in 0..6 {
+        let soa = soa![in alloc.clone(); row(3); n];
+        assert!(Rc::ptr_eq(&soa.allocator().0, &alloc.0));
+        assert_eq!(soa.a(), vec![3; n]);
+    }
+}
+
+#[test]
+fn raw_parts() {
+    let alloc = Tracking::default();
+    let soa = rows(5, alloc.clone());
+    let (ptr, len, cap, returned) = soa.into_raw_parts_with_alloc();
+    assert!(Rc::ptr_eq(&returned.0, &alloc.0));
+    assert_eq!(Rc::strong_count(&alloc.0), 2);
+    let soa = unsafe { Soa::<Row, _>::from_raw_parts_in(ptr, len, cap, returned) };
+    assert_rows(&soa, 5);
+}
+
+#[test]
+fn into_vec() {
+    let alloc = Tracking::default();
+    let soa = rows(5, alloc.clone());
+    let other = Tracking::default();
+    let cloned = soa.idx(1..4).to_vec_in(other.clone());
+    assert!(cloned.iter().cloned().eq((1..4).map(row)));
+    assert_eq!(other.0.live.borrow().len(), 1);
+
+    let moved: Vec<Row, Tracking> = soa.into();
+    assert!(Rc::ptr_eq(&moved.allocator().0, &alloc.0));
+    assert!(moved.iter().cloned().eq((0..5).map(row)));
+    assert_eq!(alloc.0.live.borrow().len(), 1);
 }
