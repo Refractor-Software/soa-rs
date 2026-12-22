@@ -190,9 +190,6 @@ pub use soars::Soars;
 mod soa_clone;
 pub use soa_clone::{SoaClone, SoaToOwned};
 
-mod try_reserve_error;
-pub use try_reserve_error::TryReserveError;
-
 mod soa_raw;
 #[doc(hidden)]
 pub use soa_raw::SoaRaw;
@@ -210,8 +207,6 @@ pub use as_soa_ref::AsSoaRef;
 
 #[cfg(feature = "serde")]
 mod serde;
-#[cfg(feature = "serde")]
-pub use serde::SoaSeed;
 
 /// Derive macro for the [`Soars`] trait.
 ///
@@ -302,7 +297,7 @@ pub use soa_rs_derive::SoaClone;
 /// Creates a [`Soa`] containing the arguments.
 ///
 /// `soa!` allows [`Soa`]s to be defined with the same syntax as array
-/// expressions. There are three forms of this macro:
+/// expressions. There are two forms of this macro:
 ///
 /// - Create a [`Soa`] containing a given list of elements:
 /// ```
@@ -330,27 +325,15 @@ pub use soa_rs_derive::SoaClone;
 ///     Foo(1, 2),
 /// ]);
 /// ```
-///
-/// - Either of the above with a custom allocator:
-///
-/// ```
-/// # use soa_rs::{Soars, soa};
-/// # use std::alloc::System;
-/// # #[derive(Soars, Debug, PartialEq, Copy, Clone)]
-/// # #[soa_derive(Debug, PartialEq)]
-/// # struct Foo(u8, u16);
-/// let soa = soa![in System; Foo(1, 2), Foo(1, 2)];
-/// assert_eq!(soa, soa![in System; Foo(1, 2); 2]);
-/// ```
 #[macro_export]
 macro_rules! soa {
-    (in $alloc:expr $(;)?) => {
-        $crate::Soa::new_in($alloc)
+    () => {
+        $crate::Soa::new()
     };
 
-    (in $alloc:expr; $x:expr $(,$xs:expr)* $(,)?) => {
+    ($x:expr $(,$xs:expr)* $(,)?) => {
         {
-            let mut out = $crate::Soa::with_in($x, $alloc);
+            let mut out = $crate::Soa::with($x);
             $(
             out.push($xs);
             )*
@@ -358,19 +341,19 @@ macro_rules! soa {
         }
     };
 
-    (in $alloc:expr; $elem:expr; 0) => {
-        $crate::Soa::new_in($alloc)
+    ($elem:expr; 0) => {
+        soa![]
     };
 
-    (in $alloc:expr; $elem:expr; 1) => {
-        $crate::Soa::with_in($elem, $alloc)
+    ($elem:expr; 1) => {
+        $crate::Soa::with($elem)
     };
 
-    (in $alloc:expr; $elem:expr; $n:expr) => {
+    ($elem:expr; $n:expr) => {
         {
             let elem = $elem;
             let n = $n;
-            let mut out = $crate::Soa::with_in(elem.clone(), $alloc);
+            let mut out = $crate::Soa::with(elem.clone());
             out.reserve(n);
 
             let mut i = 2;
@@ -385,26 +368,6 @@ macro_rules! soa {
             out.truncate(n);
             out
         }
-    };
-
-    () => {
-        $crate::Soa::new()
-    };
-
-    ($x:expr $(,$xs:expr)* $(,)?) => {
-        $crate::soa![in $crate::__alloc::alloc::Global; $x $(,$xs)*]
-    };
-
-    ($elem:expr; 0) => {
-        $crate::Soa::new()
-    };
-
-    ($elem:expr; 1) => {
-        $crate::Soa::with($elem)
-    };
-
-    ($elem:expr; $n:expr) => {
-        $crate::soa![in $crate::__alloc::alloc::Global; $elem; $n]
     };
 }
 

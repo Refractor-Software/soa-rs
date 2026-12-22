@@ -104,10 +104,7 @@ pub fn zst_struct(ident: Ident, vis: Visibility, kind: Fields) -> TokenStream {
             }
 
             #[inline]
-            unsafe fn alloc(
-                capacity: usize,
-                alloc: &impl ::core::alloc::Allocator,
-            ) -> Result<Self, ::soa_rs::TryReserveError> { Ok(Self) }
+            unsafe fn alloc(capacity: usize) -> Self { Self }
 
             #[inline]
             unsafe fn realloc_grow(
@@ -115,8 +112,7 @@ pub fn zst_struct(ident: Ident, vis: Visibility, kind: Fields) -> TokenStream {
                 old_capacity: usize,
                 new_capacity: usize,
                 length: usize,
-                alloc: &impl ::core::alloc::Allocator,
-            ) -> Result<Self, ::soa_rs::TryReserveError> { Ok(Self) }
+            ) -> Self { Self }
 
             #[inline]
             unsafe fn realloc_shrink(
@@ -124,11 +120,10 @@ pub fn zst_struct(ident: Ident, vis: Visibility, kind: Fields) -> TokenStream {
                 old_capacity: usize,
                 new_capacity: usize,
                 length: usize,
-                alloc: &impl ::core::alloc::Allocator,
             ) -> Self { Self }
 
             #[inline]
-            unsafe fn dealloc(self, old_capacity: usize, alloc: &impl ::core::alloc::Allocator) { }
+            unsafe fn dealloc(self, old_capacity: usize) { }
 
             #[inline]
             unsafe fn copy_to(self, dst: Self, count: usize) { }

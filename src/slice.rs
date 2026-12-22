@@ -3,7 +3,6 @@ use crate::{
     chunks_exact::ChunksExact, index::SoaIndex, iter_raw::IterRaw,
 };
 use core::{
-    alloc::Allocator,
     cmp::Ordering,
     fmt::{self, Debug, Formatter},
     hash::{Hash, Hasher},
@@ -793,17 +792,6 @@ where
         // - The returned lifetime is bound to self
         // - len elements are allocated and initialized
         unsafe { self.raw.slices_mut(self.len()) }
-    }
-
-    /// Clones the elements into a [`Vec`] that allocates with `alloc`.
-    pub fn to_vec_in<A>(&self, alloc: A) -> Vec<T, A>
-    where
-        T: SoaClone,
-        A: Allocator,
-    {
-        let mut out = Vec::with_capacity_in(self.len(), alloc);
-        out.extend(self.iter().map(SoaClone::soa_clone));
-        out
     }
 
     /// Converts from an unsized variant to sized variant

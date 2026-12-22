@@ -446,19 +446,17 @@ pub fn fields_struct(
             }
 
             #[inline]
-            unsafe fn alloc(
-                capacity: usize,
-                alloc: &impl ::core::alloc::Allocator,
-            ) -> Result<Self, ::soa_rs::TryReserveError> {
-                let Ok((new_layout, new_offsets)) = Self::layout_and_offsets(capacity) else {
-                    return Err(::soa_rs::TryReserveError::CapacityOverflow);
+            unsafe fn alloc(capacity: usize) -> Self {
+                let (new_layout, new_offsets) = Self::layout_and_offsets(capacity)
+                    .expect("capacity overflow");
+
+                // SAFETY: Caller ensures that Self is not zero-sized
+                let ptr = ::soa_rs::__alloc::alloc::alloc(new_layout);
+                let Some(ptr) = ::core::ptr::NonNull::new(ptr) else {
+                    ::soa_rs::__alloc::alloc::handle_alloc_error(new_layout);
                 };
 
-                let Ok(ptr) = alloc.allocate(new_layout) else {
-                    return Err(::soa_rs::TryReserveError::AllocError { layout: new_layout });
-                };
-
-                Ok(Self::with_offsets(ptr.cast(), new_offsets))
+                Self::with_offsets(ptr, new_offsets)
             }
 
             #[inline]
@@ -467,27 +465,32 @@ pub fn fields_struct(
                 old_capacity: usize,
                 new_capacity: usize,
                 length: usize,
-                alloc: &impl ::core::alloc::Allocator,
-            ) -> Result<Self, ::soa_rs::TryReserveError> {
+            ) -> Self {
                 // SAFETY: We already constructed this layout for a previous allocation
                 let (old_layout, old_offsets) = Self::layout_and_offsets_unchecked(old_capacity);
-                let Ok((new_layout, new_offsets)) = Self::layout_and_offsets(new_capacity) else {
-                    return Err(::soa_rs::TryReserveError::CapacityOverflow);
-                };
+                let (new_layout, new_offsets) = Self::layout_and_offsets(new_capacity)
+                    .expect("capacity overflow");
+
+                // old_layout was already checked
+                assert!(
+                    new_layout.size() + new_layout.align() <= isize::MAX as usize,
+                    "capacity overflow"
+                );
 
                 // Grow allocation first
-                let ptr = self.#ident_head.cast();
+                let ptr = self.#ident_head.as_ptr().cast();
                 // SAFETY:
+                // We ensured that the layout does not overflow isize.
                 // The caller ensures that
-                // - ptr has been previously allocated by alloc
-                // - new_capacity is greater than old_capacity
+                // - ptr has been previously allocated
+                // - Self is not zero-sized
+                // - new_capacity is nonzero
                 // - old_layout matches the previous layout because old_capacity
                 //   matches the previously allocated capacity
-                let ptr = alloc.grow(ptr, old_layout, new_layout);
-                let Ok(ptr) = ptr else {
-                    return Err(::soa_rs::TryReserveError::AllocError { layout: new_layout });
+                let ptr = ::soa_rs::__alloc::alloc::realloc(ptr, old_layout, new_layout.size());
+                let Some(ptr) = ::core::ptr::NonNull::new(ptr) else {
+                    ::soa_rs::__alloc::alloc::handle_alloc_error(new_layout);
                 };
-                let ptr = ptr.cast();
 
                 // Pointer may have moved, can't reuse self
                 let old = Self::with_offsets(ptr, old_offsets);
@@ -499,7 +502,7 @@ pub fn fields_struct(
                 old.#ident_rev.copy_to(new.#ident_rev, length);
                 )*
 
-                Ok(new)
+                new
             }
 
             #[inline]
@@ -508,12 +511,18 @@ pub fn fields_struct(
                 old_capacity: usize,
                 new_capacity: usize,
                 length: usize,
-                alloc: &impl ::core::alloc::Allocator,
             ) -> Self {
                 // SAFETY: We already constructed this layout for a previous allocation
                 let (old_layout, _) = Self::layout_and_offsets_unchecked(old_capacity);
                 let (new_layout, new_offsets) = Self::layout_and_offsets(new_capacity)
                     .expect("capacity overflow");
+
+                // This is smaller than old_layout, but old_layout may not have had
+                // this property checked if it came from alloc instead of realloc_grow.
+                assert!(
+                    new_layout.size() + new_layout.align() <= isize::MAX as usize,
+                    "capacity overflow"
+                );
 
                 // Move data before reallocating as some data
                 // may be past the end of the new allocation.
@@ -525,29 +534,31 @@ pub fn fields_struct(
                 )*
 
                 // SAFETY:
+                // We ensured that the layout does not overflow isize.
                 // The caller ensures that
-                // - ptr has been previously allocated by alloc
-                // - new_capacity is less than old_capacity
+                // - ptr has been previously allocated
+                // - Self is not zero-sized
+                // - new_capacity is nonzero
                 // - old_layout matches the previous layout because old_capacity
                 //   matches the previously allocated capacity
-                let ptr = alloc.shrink(ptr, old_layout, new_layout);
-                let Ok(ptr) = ptr else {
+                let ptr = ::soa_rs::__alloc::alloc::realloc(ptr.as_ptr(), old_layout, new_layout.size());
+                let Some(ptr) = ::core::ptr::NonNull::new(ptr) else {
                     ::soa_rs::__alloc::alloc::handle_alloc_error(new_layout);
                 };
 
                 // Pointer may have moved, can't reuse dst
-                Self::with_offsets(ptr.cast(), new_offsets)
+                Self::with_offsets(ptr, new_offsets)
             }
 
             #[inline]
-            unsafe fn dealloc(self, old_capacity: usize, alloc: &impl ::core::alloc::Allocator) {
+            unsafe fn dealloc(self, old_capacity: usize) {
                 // SAFETY: We already constructed this layout for a previous allocation
                 let (layout, _) = Self::layout_and_offsets_unchecked(old_capacity);
                 // SAFETY: Caller ensures that
-                // - This soa was previously allocated by alloc
+                // - This soa was previously allocated
                 // - layout is the previously used layout because old_capacity
                 //   is the previously allocated capacity
-                alloc.deallocate(self.#ident_head.cast(), layout);
+                ::soa_rs::__alloc::alloc::dealloc(self.#ident_head.as_ptr().cast(), layout);
             }
 
             #[inline]

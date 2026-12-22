@@ -1,18 +1,16 @@
-use crate::{__alloc::alloc::Global, Soa, Soars};
+use crate::{Soa, Soars};
 use serde::{
-    de::{Deserialize, DeserializeSeed, Deserializer, SeqAccess, Visitor},
+    de::{Deserialize, Deserializer, SeqAccess, Visitor},
     ser::{Serialize, SerializeSeq, Serializer},
 };
 use core::{
-    alloc::Allocator,
     fmt::{self, Formatter},
     marker::PhantomData,
 };
 
-impl<T, A> Serialize for Soa<T, A>
+impl<T> Serialize for Soa<T>
 where
     T: Soars,
-    A: Allocator,
     for<'a> T::Ref<'a>: Serialize,
 {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -35,59 +33,27 @@ where
     where
         D: Deserializer<'de>,
     {
-        SoaSeed::new_in(Global).deserialize(deserializer)
+        deserializer.deserialize_seq(SoaVisitor(PhantomData))
     }
 }
 
-/// Deserializes a [`Soa`] that allocates with a given allocator.
-pub struct SoaSeed<T, A> {
-    alloc: A,
-    marker: PhantomData<T>,
-}
+struct SoaVisitor<T>(PhantomData<T>);
 
-impl<T, A> SoaSeed<T, A> {
-    /// Constructs a seed for a `Soa` that will allocate with `alloc`.
-    pub fn new_in(alloc: A) -> Self {
-        Self {
-            alloc,
-            marker: PhantomData,
-        }
-    }
-}
-
-impl<'de, T, A> DeserializeSeed<'de> for SoaSeed<T, A>
+impl<'de, T> Visitor<'de> for SoaVisitor<T>
 where
     T: Soars + Deserialize<'de>,
-    A: Allocator,
 {
-    type Value = Soa<T, A>;
-
-    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        deserializer.deserialize_seq(SoaVisitor(self))
-    }
-}
-
-struct SoaVisitor<T, A>(SoaSeed<T, A>);
-
-impl<'de, T, A> Visitor<'de> for SoaVisitor<T, A>
-where
-    T: Soars + Deserialize<'de>,
-    A: Allocator,
-{
-    type Value = Soa<T, A>;
+    type Value = Soa<T>;
 
     fn expecting(&self, formatter: &mut Formatter) -> fmt::Result {
         formatter.write_str("a sequence of maps")
     }
 
-    fn visit_seq<S>(self, mut seq: S) -> Result<Self::Value, S::Error>
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
     where
-        S: SeqAccess<'de>,
+        A: SeqAccess<'de>,
     {
-        let mut out = Soa::<T, A>::new_in(self.0.alloc);
+        let mut out = Soa::<T>::new();
         while let Some(next) = seq.next_element()? {
             out.push(next);
         }

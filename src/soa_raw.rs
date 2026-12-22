@@ -1,6 +1,6 @@
-use core::{alloc::Allocator, ptr::NonNull};
+use core::ptr::NonNull;
 
-use crate::{Soars, TryReserveError};
+use crate::Soars;
 
 /// A low-level utility providing fundamental operations needed by [`Soa`].
 ///
@@ -63,7 +63,8 @@ pub unsafe trait SoaRaw: Copy + Clone {
     /// - `size_of::<T>() > 0`
     /// - `capacity > 0`
     /// - `PREV_CAP == 0` (Otherwise use [`SoaRaw::realloc_grow`])
-    unsafe fn alloc(capacity: usize, alloc: &impl Allocator) -> Result<Self, TryReserveError>;
+    #[must_use]
+    unsafe fn alloc(capacity: usize) -> Self;
 
     /// Grows the allocation with room for `old_capacity` elements to fit
     /// `new_capacity` elements and moves `length` number of array elements to
@@ -77,14 +78,13 @@ pub unsafe trait SoaRaw: Copy + Clone {
     /// - `new_capacity > old_capacity`
     /// - `length <= old_capacity`
     /// - `old_capacity > 0` (Otherwise use [`SoaRaw::alloc`])
-    /// - `alloc` owns the current allocation
+    #[must_use]
     unsafe fn realloc_grow(
         &mut self,
         old_capacity: usize,
         new_capacity: usize,
         length: usize,
-        alloc: &impl Allocator,
-    ) -> Result<Self, TryReserveError>;
+    ) -> Self;
 
     /// Shrinks the allocation with room for `old_capacity` elements to fit
     /// `new_capacity` elements and moves `length` number of array elements to
@@ -98,14 +98,12 @@ pub unsafe trait SoaRaw: Copy + Clone {
     /// - `new_capacity < old_capacity`
     /// - `length <= new_capacity`
     /// - `new_capacity > 0` (Otherwise use [`SoaRaw::dealloc`])
-    /// - `alloc` owns the current allocation
     #[must_use]
     unsafe fn realloc_shrink(
         &mut self,
         old_capacity: usize,
         new_capacity: usize,
         length: usize,
-        alloc: &impl Allocator,
     ) -> Self;
 
     /// Deallocates the allocation with room for `capacity` elements. The state
@@ -117,8 +115,7 @@ pub unsafe trait SoaRaw: Copy + Clone {
     ///
     /// - `size_of::<T>() > 0`
     /// - `old_capacity > 0`
-    /// - `alloc` owns the current allocation
-    unsafe fn dealloc(self, old_capacity: usize, alloc: &impl Allocator);
+    unsafe fn dealloc(self, old_capacity: usize);
 
     /// Copies `count` elements from `src` index to `dst` index in each of the
     /// arrays.
