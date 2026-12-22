@@ -24,7 +24,7 @@ pub fn zst_struct(ident: Ident, vis: Visibility, kind: Fields) -> TokenStream {
             type SlicesMut<'soa> = Self;
         }
 
-        #[allow(dead_code)]
+        #[allow(dead_code, missing_docs)]
         #vis struct #array<const N: usize>;
 
         #[automatically_derived]
@@ -54,7 +54,7 @@ pub fn zst_struct(ident: Ident, vis: Visibility, kind: Fields) -> TokenStream {
         }
 
         // TODO: Consolidate duplication from fields
-        #[allow(dead_code)]
+        #[allow(dead_code, missing_docs)]
         #[repr(transparent)]
         #vis struct #deref(::soa_rs::Slice<#ident>);
 
@@ -84,7 +84,7 @@ pub fn zst_struct(ident: Ident, vis: Visibility, kind: Fields) -> TokenStream {
             }
         }
 
-        #[allow(dead_code)]
+        #[allow(dead_code, missing_docs)]
         #[derive(Copy, Clone)]
         #vis struct #raw;
 

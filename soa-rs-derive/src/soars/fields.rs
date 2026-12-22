@@ -93,7 +93,7 @@ pub fn fields_struct(
         generics_array.split_for_impl();
 
     out.append_all(quote! {
-        #[allow(dead_code)]
+        #[allow(dead_code, missing_docs)]
         #[repr(transparent)]
         #vis struct #deref #impl_generics #where_clause (::soa_rs::Slice<#ident #ty_generics>);
 
@@ -113,6 +113,7 @@ pub fn fields_struct(
         }
 
         #[automatically_derived]
+        #[allow(missing_docs)]
         impl #impl_generics #deref #ty_generics #where_clause {
             #(
             #vis_all const fn #slice_getters_ref(&self) -> &[#ty_all] {
@@ -158,7 +159,7 @@ pub fn fields_struct(
     let item_ref_def = define(|ty| quote! { &'soa #ty });
     out.append_all(quote! {
         #derive_ref
-        #[allow(dead_code)]
+        #[allow(dead_code, missing_docs)]
         #vis struct #item_ref #impl_generics_ref #where_clause_ref #item_ref_def
 
         // Derive would impose unnecessary Copy restrictions on generic params
@@ -182,7 +183,7 @@ pub fn fields_struct(
     let item_ref_mut_def = define(|ty| quote! { &'soa mut #ty });
     out.append_all(quote! {
         #derive_ref_mut
-        #[allow(dead_code)]
+        #[allow(dead_code, missing_docs)]
         #vis struct #item_ref_mut #impl_generics_ref #where_clause_ref #item_ref_mut_def
 
         #[automatically_derived]
@@ -202,7 +203,7 @@ pub fn fields_struct(
     let slices_def = define(|ty| quote! { &'soa [#ty] });
     out.append_all(quote! {
         #derive_slices
-        #[allow(dead_code)]
+        #[allow(dead_code, missing_docs)]
         #vis struct #slices #impl_generics_ref #where_clause_ref #slices_def
 
         // Derive would impose unnecessary Copy restrictions on generic params
@@ -217,7 +218,7 @@ pub fn fields_struct(
     let slices_mut_def = define(|ty| quote! { &'soa mut [#ty] });
     out.append_all(quote! {
         #derive_slices_mut
-        #[allow(dead_code)]
+        #[allow(dead_code, missing_docs)]
         #vis struct #slices_mut #impl_generics_ref #where_clause_ref #slices_mut_def
     });
 
@@ -225,10 +226,11 @@ pub fn fields_struct(
         let array_def = define(|ty| quote! { [#ty; N] });
         out.append_all(quote! {
             #derive_array
-            #[allow(dead_code)]
+            #[allow(dead_code, missing_docs)]
             #vis struct #array #impl_generics_array #where_clause_array #array_def
 
             #[automatically_derived]
+            #[allow(missing_docs)]
             impl #impl_generics_array #array #ty_generics_array #where_clause_array {
                 #vis const fn from_array(array: [#ident #ty_generics; N]) -> Self {
                     let array = ::core::mem::ManuallyDrop::new(array);
@@ -358,7 +360,7 @@ pub fn fields_struct(
     let layout_and_offsets_unchecked_body = layout_and_offsets_body(false);
 
     out.append_all(quote! {
-        #[allow(dead_code)]
+        #[allow(dead_code, missing_docs)]
         #vis struct #raw #impl_generics #where_clause #raw_body
 
         // Derive would impose unnecessary Copy restrictions on generic params
