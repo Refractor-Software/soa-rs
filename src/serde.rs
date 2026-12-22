@@ -4,13 +4,15 @@ use serde::{
     ser::{Serialize, SerializeSeq, Serializer},
 };
 use core::{
+    alloc::Allocator,
     fmt::{self, Formatter},
     marker::PhantomData,
 };
 
-impl<T> Serialize for Soa<T>
+impl<T, A> Serialize for Soa<T, A>
 where
     T: Soars,
+    A: Allocator,
     for<'a> T::Ref<'a>: Serialize,
 {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>

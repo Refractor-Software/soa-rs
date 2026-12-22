@@ -190,6 +190,9 @@ pub use soars::Soars;
 mod soa_clone;
 pub use soa_clone::{SoaClone, SoaToOwned};
 
+mod try_reserve_error;
+pub use try_reserve_error::TryReserveError;
+
 mod soa_raw;
 #[doc(hidden)]
 pub use soa_raw::SoaRaw;

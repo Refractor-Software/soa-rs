@@ -1,8 +1,10 @@
 use crate::{
+    __alloc::alloc::Global,
     Slice, Soa, SoaRaw, Soars,
     iter_raw::{IterRaw, IterRawAdapter, iter_with_raw},
 };
 use core::{
+    alloc::Allocator,
     fmt::Debug,
     iter::FusedIterator,
     mem::{needs_drop, size_of},
@@ -16,18 +18,21 @@ use core::{
 ///
 /// [`Soa`]: crate::Soa
 /// [`into_iter`]: crate::Soa::into_iter
-pub struct IntoIter<T>
+pub struct IntoIter<T, A = Global>
 where
     T: Soars,
+    A: Allocator,
 {
     pub(crate) iter_raw: IterRaw<T, Self>,
     pub(crate) ptr: NonNull<u8>,
     pub(crate) cap: usize,
+    pub(crate) alloc: A,
 }
 
-impl<T> IterRawAdapter<T> for IntoIter<T>
+impl<T, A> IterRawAdapter<T> for IntoIter<T, A>
 where
     T: Soars,
+    A: Allocator,
 {
     type Item = T;
 
@@ -45,9 +50,10 @@ where
     }
 }
 
-impl<T> Debug for IntoIter<T>
+impl<T, A> Debug for IntoIter<T, A>
 where
     T: Soars,
+    A: Allocator,
     for<'a> T::Ref<'a>: Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -55,9 +61,10 @@ where
     }
 }
 
-impl<T> IntoIter<T>
+impl<T, A> IntoIter<T, A>
 where
     T: Soars,
+    A: Allocator,
 {
     /// Returns an immutable slice of all elements that have not been yielded
     /// yet.
@@ -71,9 +78,10 @@ where
     }
 }
 
-impl<T> Drop for IntoIter<T>
+impl<T, A> Drop for IntoIter<T, A>
 where
     T: Soars,
+    A: Allocator,
 {
     fn drop(&mut self) {
         if needs_drop::<T>() {
@@ -81,9 +89,11 @@ where
         }
 
         if size_of::<T>() > 0 && self.cap > 0 {
-            unsafe { <T::Raw as SoaRaw>::from_parts(self.ptr, self.cap).dealloc(self.cap) }
+            unsafe {
+                <T::Raw as SoaRaw>::from_parts(self.ptr, self.cap).dealloc(self.cap, &self.alloc)
+            }
         }
     }
 }
 
-iter_with_raw!(IntoIter<T>);
+iter_with_raw!(IntoIter<T, A>; A);
