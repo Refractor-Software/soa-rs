@@ -120,9 +120,7 @@ where
     /// assert_eq!(soa, soa![Foo(10)]);
     /// ```
     pub fn with(element: T) -> Self {
-        let mut out = Self::new();
-        out.push(element);
-        out
+        Self::with_in(element, Global)
     }
 
     /// Decomposes a `Soa<T>` into its raw components.
@@ -150,8 +148,8 @@ where
     /// assert_eq!(rebuilt, soa![Foo(1), Foo(2)]);
     /// ```
     pub fn into_raw_parts(self) -> (NonNull<u8>, usize, usize) {
-        let me = ManuallyDrop::new(self);
-        (me.raw().into_parts(), me.len, me.cap)
+        let (ptr, len, cap, Global) = self.into_raw_parts_with_alloc();
+        (ptr, len, cap)
     }
 
     /// Creates a `Soa<T>` from a pointer, a length, and a capacity.
@@ -164,13 +162,7 @@ where
     /// it only valid to call this method with the output of a previous call to
     /// [`Soa::into_raw_parts`].
     pub unsafe fn from_raw_parts(ptr: NonNull<u8>, length: usize, capacity: usize) -> Self {
-        let raw = unsafe { T::Raw::from_parts(ptr, capacity) };
-        Self {
-            cap: capacity,
-            slice: Slice::with_raw(raw),
-            len: length,
-            alloc: Global,
-        }
+        unsafe { Self::from_raw_parts_in(ptr, length, capacity, Global) }
     }
 }
 
@@ -209,6 +201,72 @@ where
         let mut out = Self::new_in(alloc);
         out.try_reserve_exact(capacity)?;
         Ok(out)
+    }
+
+    /// Like [`Soa::with`], but allocates with `alloc`.
+    pub fn with_in(element: T, alloc: A) -> Self {
+        let mut out = Self::new_in(alloc);
+        out.push(element);
+        out
+    }
+
+    /// Collects `iter` into a `Soa` that allocates with `alloc`.
+    ///
+    /// Use this in place of [`collect`] and the [`From`] conversions, which
+    /// always use the global allocator.
+    ///
+    /// # Examples
+    /// ```
+    /// # use soa_rs::{Soa, Soars, soa};
+    /// # use std::alloc::System;
+    /// # #[derive(Soars, Clone, Debug, PartialEq)]
+    /// # #[soa_derive(Debug, PartialEq)]
+    /// # struct Foo(u8);
+    /// let array = [Foo(1), Foo(2)];
+    /// let cloned = Soa::from_iter_in(array.iter().cloned(), System);
+    /// let moved = Soa::from_iter_in(array, System);
+    /// assert_eq!(cloned, moved);
+    /// ```
+    ///
+    /// [`collect`]: Iterator::collect
+    pub fn from_iter_in<I: IntoIterator<Item = T>>(iter: I, alloc: A) -> Self {
+        let iter = iter.into_iter();
+        let (hint_min, hint_max) = iter.size_hint();
+        let cap = hint_max.unwrap_or(hint_min);
+        let mut out = Self::with_capacity_in(cap, alloc);
+        for item in iter {
+            out.push(item);
+        }
+        out
+    }
+
+    /// Like [`Soa::into_raw_parts`], but also returns the allocator.
+    pub fn into_raw_parts_with_alloc(self) -> (NonNull<u8>, usize, usize, A) {
+        let me = ManuallyDrop::new(self);
+        // SAFETY: `me` is never dropped, so the allocator is moved out once
+        let alloc = unsafe { ptr::read(&me.alloc) };
+        (me.raw().into_parts(), me.len, me.cap, alloc)
+    }
+
+    /// Like [`Soa::from_raw_parts`], but takes the allocator.
+    ///
+    /// # Safety
+    ///
+    /// It is only valid to call this method with the output of a previous call
+    /// to [`Soa::into_raw_parts_with_alloc`].
+    pub unsafe fn from_raw_parts_in(
+        ptr: NonNull<u8>,
+        length: usize,
+        capacity: usize,
+        alloc: A,
+    ) -> Self {
+        let raw = unsafe { T::Raw::from_parts(ptr, capacity) };
+        Self {
+            cap: capacity,
+            slice: Slice::with_raw(raw),
+            len: length,
+            alloc,
+        }
     }
 
     /// Returns a reference to the underlying allocator.
@@ -793,14 +851,7 @@ where
     T: Soars,
 {
     fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
-        let iter = iter.into_iter();
-        let (hint_min, hint_max) = iter.size_hint();
-        let cap = hint_max.unwrap_or(hint_min);
-        let mut out = Self::with_capacity(cap);
-        for item in iter {
-            out.push(item);
-        }
-        out
+        Self::from_iter_in(iter, Global)
     }
 }
 
@@ -854,13 +905,17 @@ where
     }
 }
 
-impl<T> From<Soa<T>> for Vec<T>
+impl<T, A> From<Soa<T, A>> for Vec<T, A>
 where
     T: Soars,
+    A: Allocator + Clone,
 {
-    /// Allocate a `Vec<T>` and fill it by moving the contents of `value`.
-    fn from(value: Soa<T>) -> Self {
-        value.into_iter().collect()
+    /// Allocate a `Vec<T>` with a clone of `value`'s allocator and fill it by
+    /// moving the contents of `value`.
+    fn from(value: Soa<T, A>) -> Self {
+        let mut out = Self::with_capacity_in(value.len(), value.allocator().clone());
+        out.extend(value);
+        out
     }
 }
 
