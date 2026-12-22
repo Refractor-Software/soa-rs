@@ -161,11 +161,10 @@ where
 }
 
 macro_rules! iter_with_raw {
-    ($t:ty $(,$lifetime:tt)? $(; $alloc:ident)?) => {
-        impl<$($lifetime,)? T $(, $alloc)?> Iterator for $t
+    ($t:ty $(,$lifetime:tt)?) => {
+        impl<$($lifetime,)? T> Iterator for $t
         where
             T: $($lifetime +)? Soars,
-            $($alloc: ::core::alloc::Allocator,)?
         {
             type Item = <$t as IterRawAdapter<T>>::Item;
 
@@ -193,10 +192,9 @@ macro_rules! iter_with_raw {
             }
         }
 
-        impl<$($lifetime,)? T $(, $alloc)?> DoubleEndedIterator for $t
+        impl<$($lifetime,)? T> DoubleEndedIterator for $t
         where
             T: $($lifetime +)? Soars,
-            $($alloc: ::core::alloc::Allocator,)?
         {
             #[inline]
             fn next_back(&mut self) -> Option<Self::Item> {
@@ -204,10 +202,10 @@ macro_rules! iter_with_raw {
             }
         }
 
-        impl<$($lifetime,)? T $(, $alloc)?> FusedIterator for $t where T: $($lifetime +)? Soars, $($alloc: ::core::alloc::Allocator)? {}
-        impl<$($lifetime,)? T $(, $alloc)?> ExactSizeIterator for $t where T: $($lifetime +)? Soars, $($alloc: ::core::alloc::Allocator)? {}
+        impl<$($lifetime,)? T> FusedIterator for $t where T: $($lifetime +)? Soars {}
+        impl<$($lifetime,)? T> ExactSizeIterator for $t where T: $($lifetime +)? Soars {}
 
-        impl<$($lifetime,)? T $(, $alloc)?> AsRef<Slice<T>> for $t where T: $($lifetime +)? Soars, $($alloc: ::core::alloc::Allocator)? {
+        impl<$($lifetime,)? T> AsRef<Slice<T>> for $t where T: $($lifetime +)? Soars {
             fn as_ref(&self) -> &Slice<T> {
                 // SAFETY: The returned lifetime is bound to self
                 unsafe { self.iter_raw.as_slice() }

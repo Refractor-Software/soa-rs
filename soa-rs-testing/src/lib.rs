@@ -7,8 +7,6 @@
 #[derive(Soars)]
 struct AllowUnknownAttributes;
 
-mod allocator;
-
 use soa_rs::{AsMutSlice, AsSlice, AsSoaRef, Soa, SoaClone, Soars, soa};
 use std::sync::Mutex;
 

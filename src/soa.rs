@@ -1,9 +1,8 @@
 use crate::{
-    __alloc::alloc::Global, AsMutSlice, AsSlice, IntoIter, Iter, IterMut, Slice, SliceMut,
-    SliceRef, SoaClone, SoaRaw, Soars, TryReserveError, Vec, iter_raw::IterRaw,
+    AsMutSlice, AsSlice, IntoIter, Iter, IterMut, Slice, SliceMut, SliceRef, SoaClone, SoaRaw,
+    Soars, Vec, iter_raw::IterRaw,
 };
 use core::{
-    alloc::Allocator,
     borrow::{Borrow, BorrowMut},
     cmp::Ordering,
     fmt::{self, Debug, Formatter},
@@ -11,7 +10,7 @@ use core::{
     marker::PhantomData,
     mem::{ManuallyDrop, needs_drop, size_of},
     ops::{Deref, DerefMut},
-    ptr::{self, NonNull},
+    ptr::NonNull,
 };
 
 /// A growable array type that stores the values for each field of `T`
@@ -26,21 +25,23 @@ use core::{
 /// See the top-level [`soa_rs`] docs for usage examples.
 ///
 /// [`soa_rs`]: crate
-pub struct Soa<T, A = Global>
+pub struct Soa<T>
 where
     T: Soars,
-    A: Allocator,
 {
     pub(crate) cap: usize,
     pub(crate) slice: Slice<T, ()>,
     pub(crate) len: usize,
-    pub(crate) alloc: A,
 }
 
 impl<T> Soa<T>
 where
     T: Soars,
 {
+    /// The capacity of the initial allocation. This is an optimization to avoid
+    /// excessive reallocation for small array sizes.
+    const SMALL_CAPACITY: usize = 4;
+
     /// Constructs a new, empty `Soa<T>`.
     ///
     /// The container will not allocate until elements are pushed onto it.
@@ -54,7 +55,11 @@ where
     /// let mut soa = Soa::<Foo>::new();
     /// ```
     pub fn new() -> Self {
-        Self::new_in(Global)
+        Self {
+            cap: if size_of::<T>() == 0 { usize::MAX } else { 0 },
+            slice: Slice::empty(),
+            len: 0,
+        }
     }
 
     /// Construct a new, empty `Soa<T>` with at least the specified capacity.
@@ -98,7 +103,27 @@ where
     /// assert_eq!(soa.capacity(), usize::MAX);
     /// ```
     pub fn with_capacity(capacity: usize) -> Self {
-        Self::with_capacity_in(capacity, Global)
+        match capacity {
+            0 => Self::new(),
+            capacity => {
+                if size_of::<T>() == 0 {
+                    Self {
+                        cap: usize::MAX,
+                        slice: Slice::empty(),
+                        len: 0,
+                    }
+                } else {
+                    Self {
+                        cap: capacity,
+                        // SAFETY:
+                        // - T is nonzero sized
+                        // - capacity is nonzero
+                        slice: Slice::with_raw(unsafe { T::Raw::alloc(capacity) }),
+                        len: 0,
+                    }
+                }
+            }
+        }
     }
 
     /// Constructs a new `Soa<T>` with the given first element.
@@ -120,7 +145,29 @@ where
     /// assert_eq!(soa, soa![Foo(10)]);
     /// ```
     pub fn with(element: T) -> Self {
-        Self::with_in(element, Global)
+        let mut out = Self::new();
+        out.push(element);
+        out
+    }
+
+    /// Returns the total number of elements the container can hold without
+    /// reallocating.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use soa_rs::{Soa, Soars};
+    /// # #[derive(Soars)]
+    /// # #[soa_derive(Debug, PartialEq)]
+    /// # struct Foo(usize);
+    /// let mut soa = Soa::<Foo>::new();
+    /// for i in 0..42 {
+    ///     assert!(soa.capacity() >= i);
+    ///     soa.push(Foo(i));
+    /// }
+    /// ```
+    pub fn capacity(&self) -> usize {
+        self.cap
     }
 
     /// Decomposes a `Soa<T>` into its raw components.
@@ -148,8 +195,8 @@ where
     /// assert_eq!(rebuilt, soa![Foo(1), Foo(2)]);
     /// ```
     pub fn into_raw_parts(self) -> (NonNull<u8>, usize, usize) {
-        let (ptr, len, cap, Global) = self.into_raw_parts_with_alloc();
-        (ptr, len, cap)
+        let me = ManuallyDrop::new(self);
+        (me.raw().into_parts(), me.len, me.cap)
     }
 
     /// Creates a `Soa<T>` from a pointer, a length, and a capacity.
@@ -162,136 +209,12 @@ where
     /// it only valid to call this method with the output of a previous call to
     /// [`Soa::into_raw_parts`].
     pub unsafe fn from_raw_parts(ptr: NonNull<u8>, length: usize, capacity: usize) -> Self {
-        unsafe { Self::from_raw_parts_in(ptr, length, capacity, Global) }
-    }
-}
-
-impl<T, A> Soa<T, A>
-where
-    T: Soars,
-    A: Allocator,
-{
-    /// The capacity of the initial allocation. This is an optimization to avoid
-    /// excessive reallocation for small array sizes.
-    const SMALL_CAPACITY: usize = 4;
-
-    /// Constructs a new, empty `Soa` that will allocate with `alloc`.
-    ///
-    /// The container will not allocate until elements are pushed onto it.
-    pub fn new_in(alloc: A) -> Self {
-        Self {
-            cap: if size_of::<T>() == 0 { usize::MAX } else { 0 },
-            slice: Slice::empty(),
-            len: 0,
-            alloc,
-        }
-    }
-
-    /// Like [`Soa::with_capacity`], but allocates with `alloc`.
-    pub fn with_capacity_in(capacity: usize, alloc: A) -> Self {
-        match Self::try_with_capacity_in(capacity, alloc) {
-            Ok(soa) => soa,
-            Err(error) => error.handle(),
-        }
-    }
-
-    /// Like [`Soa::with_capacity_in`], but returns an error if the capacity
-    /// overflows or the allocation fails.
-    pub fn try_with_capacity_in(capacity: usize, alloc: A) -> Result<Self, TryReserveError> {
-        let mut out = Self::new_in(alloc);
-        out.try_reserve_exact(capacity)?;
-        Ok(out)
-    }
-
-    /// Like [`Soa::with`], but allocates with `alloc`.
-    pub fn with_in(element: T, alloc: A) -> Self {
-        let mut out = Self::new_in(alloc);
-        out.push(element);
-        out
-    }
-
-    /// Collects `iter` into a `Soa` that allocates with `alloc`.
-    ///
-    /// Use this in place of [`collect`] and the [`From`] conversions, which
-    /// always use the global allocator.
-    ///
-    /// # Examples
-    /// ```
-    /// # use soa_rs::{Soa, Soars, soa};
-    /// # use std::alloc::System;
-    /// # #[derive(Soars, Clone, Debug, PartialEq)]
-    /// # #[soa_derive(Debug, PartialEq)]
-    /// # struct Foo(u8);
-    /// let array = [Foo(1), Foo(2)];
-    /// let cloned = Soa::from_iter_in(array.iter().cloned(), System);
-    /// let moved = Soa::from_iter_in(array, System);
-    /// assert_eq!(cloned, moved);
-    /// ```
-    ///
-    /// [`collect`]: Iterator::collect
-    pub fn from_iter_in<I: IntoIterator<Item = T>>(iter: I, alloc: A) -> Self {
-        let iter = iter.into_iter();
-        let (hint_min, hint_max) = iter.size_hint();
-        let cap = hint_max.unwrap_or(hint_min);
-        let mut out = Self::with_capacity_in(cap, alloc);
-        for item in iter {
-            out.push(item);
-        }
-        out
-    }
-
-    /// Like [`Soa::into_raw_parts`], but also returns the allocator.
-    pub fn into_raw_parts_with_alloc(self) -> (NonNull<u8>, usize, usize, A) {
-        let me = ManuallyDrop::new(self);
-        // SAFETY: `me` is never dropped, so the allocator is moved out once
-        let alloc = unsafe { ptr::read(&me.alloc) };
-        (me.raw().into_parts(), me.len, me.cap, alloc)
-    }
-
-    /// Like [`Soa::from_raw_parts`], but takes the allocator.
-    ///
-    /// # Safety
-    ///
-    /// It is only valid to call this method with the output of a previous call
-    /// to [`Soa::into_raw_parts_with_alloc`].
-    pub unsafe fn from_raw_parts_in(
-        ptr: NonNull<u8>,
-        length: usize,
-        capacity: usize,
-        alloc: A,
-    ) -> Self {
         let raw = unsafe { T::Raw::from_parts(ptr, capacity) };
         Self {
             cap: capacity,
             slice: Slice::with_raw(raw),
             len: length,
-            alloc,
         }
-    }
-
-    /// Returns a reference to the underlying allocator.
-    pub fn allocator(&self) -> &A {
-        &self.alloc
-    }
-
-    /// Returns the total number of elements the container can hold without
-    /// reallocating.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use soa_rs::{Soa, Soars};
-    /// # #[derive(Soars)]
-    /// # #[soa_derive(Debug, PartialEq)]
-    /// # struct Foo(usize);
-    /// let mut soa = Soa::<Foo>::new();
-    /// for i in 0..42 {
-    ///     assert!(soa.capacity() >= i);
-    ///     soa.push(Foo(i));
-    /// }
-    /// ```
-    pub fn capacity(&self) -> usize {
-        self.cap
     }
 
     /// Appends an element to the back of a collection.
@@ -308,24 +231,12 @@ where
     /// assert_eq!(soa, soa![Foo(1), Foo(2), Foo(3)]);
     /// ```
     pub fn push(&mut self, element: T) {
-        if let Err(error) = self.try_push(element) {
-            error.handle();
-        }
-    }
-
-    /// Like [`Soa::push`], but returns an error if the capacity overflows or
-    /// the allocation fails.
-    ///
-    /// On error, `self` is unchanged and `element` is dropped. To keep the
-    /// element, call [`Soa::try_reserve`] before [`Soa::push`].
-    pub fn try_push(&mut self, element: T) -> Result<(), TryReserveError> {
-        self.try_maybe_grow()?;
-        // SAFETY: After try_maybe_grow, the allocated capacity is greater than len
+        self.maybe_grow();
+        // SAFETY: After maybe_grow, the allocated capacity is greater than len
         unsafe {
             self.raw().offset(self.len).set(element);
         }
         self.len += 1;
-        Ok(())
     }
 
     /// Removes the last element from a vector and returns it, or [`None`] if it
@@ -374,10 +285,8 @@ where
     /// ```
     pub fn insert(&mut self, index: usize, element: T) {
         assert!(index <= self.len, "index out of bounds");
-        if let Err(error) = self.try_maybe_grow() {
-            error.handle();
-        }
-        // SAFETY: After the bounds check and try_maybe_grow, index is an
+        self.maybe_grow();
+        // SAFETY: After the bounds check and maybe_grow, index is an
         // initialized item and index+1 is allocated
         unsafe {
             let ith = self.raw().offset(index);
@@ -432,26 +341,14 @@ where
     /// assert!(soa.capacity() >= 11);
     /// ```
     pub fn reserve(&mut self, additional: usize) {
-        if let Err(error) = self.try_reserve(additional) {
-            error.handle();
-        }
-    }
-
-    /// Like [`Soa::reserve`], but returns an error if the capacity overflows or
-    /// the allocation fails. On error, `self` is unchanged.
-    pub fn try_reserve(&mut self, additional: usize) -> Result<(), TryReserveError> {
-        let new_len = self
-            .len
-            .checked_add(additional)
-            .ok_or(TryReserveError::CapacityOverflow)?;
+        let new_len = self.len + additional;
         if new_len > self.cap {
             let new_cap = new_len
                 // Ensure exponential growth
                 .max(self.cap * 2)
                 .max(Self::SMALL_CAPACITY);
-            self.try_grow(new_cap)?;
+            self.grow(new_cap);
         }
-        Ok(())
     }
 
     /// Reserves the minimum capacity for at least additional more elements to
@@ -473,22 +370,10 @@ where
     /// assert!(soa.capacity() == 11);
     /// ```
     pub fn reserve_exact(&mut self, additional: usize) {
-        if let Err(error) = self.try_reserve_exact(additional) {
-            error.handle();
-        }
-    }
-
-    /// Like [`Soa::reserve_exact`], but returns an error if the capacity
-    /// overflows or the allocation fails. On error, `self` is unchanged.
-    pub fn try_reserve_exact(&mut self, additional: usize) -> Result<(), TryReserveError> {
-        let new_len = self
-            .len
-            .checked_add(additional)
-            .ok_or(TryReserveError::CapacityOverflow)?;
+        let new_len = additional + self.len;
         if new_len > self.cap {
-            self.try_grow(new_len)?;
+            self.grow(new_len);
         }
-        Ok(())
     }
 
     /// Shrinks the capacity of the container as much as possible.
@@ -677,17 +562,15 @@ where
     }
 
     /// Grows the allocated capacity if `len == cap`.
-    fn try_maybe_grow(&mut self) -> Result<(), TryReserveError> {
+    fn maybe_grow(&mut self) {
         if self.len < self.cap {
-            return Ok(());
+            return;
         }
         let new_cap = match self.cap {
             0 => Self::SMALL_CAPACITY,
-            old_cap => old_cap
-                .checked_mul(2)
-                .ok_or(TryReserveError::CapacityOverflow)?,
+            old_cap => old_cap * 2,
         };
-        self.try_grow(new_cap)
+        self.grow(new_cap);
     }
 
     // Shrinks the allocated capacity.
@@ -701,7 +584,7 @@ where
             debug_assert!(self.cap > 0);
             // SAFETY: We asserted the preconditions
             unsafe {
-                self.raw().dealloc(self.cap, &self.alloc);
+                self.raw().dealloc(self.cap);
             }
             self.raw = T::Raw::dangling();
         } else {
@@ -709,9 +592,7 @@ where
             debug_assert!(self.len <= new_cap);
             // SAFETY: We asserted the preconditions
             unsafe {
-                self.raw = self
-                    .raw()
-                    .realloc_shrink(self.cap, new_cap, self.len, &self.alloc);
+                self.raw = self.raw().realloc_shrink(self.cap, new_cap, self.len);
             }
         }
 
@@ -719,33 +600,29 @@ where
     }
 
     /// Grows the allocated capacity.
-    fn try_grow(&mut self, new_cap: usize) -> Result<(), TryReserveError> {
+    fn grow(&mut self, new_cap: usize) {
         debug_assert!(size_of::<T>() > 0);
         debug_assert!(new_cap > self.cap);
 
         if self.cap == 0 {
             debug_assert!(new_cap > 0);
             // SAFETY: We asserted the preconditions
-            self.raw = unsafe { T::Raw::alloc(new_cap, &self.alloc) }?;
+            self.raw = unsafe { T::Raw::alloc(new_cap) };
         } else {
             debug_assert!(self.len <= self.cap);
             // SAFETY: We asserted the preconditions
             unsafe {
-                self.raw = self
-                    .raw()
-                    .realloc_grow(self.cap, new_cap, self.len, &self.alloc)?;
+                self.raw = self.raw().realloc_grow(self.cap, new_cap, self.len);
             }
         }
 
         self.cap = new_cap;
-        Ok(())
     }
 }
 
-impl<T, A> Drop for Soa<T, A>
+impl<T> Drop for Soa<T>
 where
     T: Soars,
-    A: Allocator,
 {
     fn drop(&mut self) {
         if needs_drop::<T>() {
@@ -755,20 +632,19 @@ where
         if size_of::<T>() > 0 && self.cap > 0 {
             // SAFETY: We asserted the preconditions
             unsafe {
-                self.raw().dealloc(self.cap, &self.alloc);
+                self.raw().dealloc(self.cap);
             }
         }
     }
 }
 
-impl<T, A> IntoIterator for Soa<T, A>
+impl<T> IntoIterator for Soa<T>
 where
     T: Soars,
-    A: Allocator,
 {
     type Item = T;
 
-    type IntoIter = IntoIter<T, A>;
+    type IntoIter = IntoIter<T>;
 
     fn into_iter(self) -> Self::IntoIter {
         let soa = ManuallyDrop::new(self);
@@ -780,16 +656,13 @@ where
             },
             ptr: soa.raw().into_parts(),
             cap: soa.cap,
-            // SAFETY: soa is never dropped or used again, so alloc is moved out once
-            alloc: unsafe { ptr::read(&soa.alloc) },
         }
     }
 }
 
-impl<'a, T, A> IntoIterator for &'a Soa<T, A>
+impl<'a, T> IntoIterator for &'a Soa<T>
 where
     T: Soars,
-    A: Allocator,
 {
     type Item = T::Ref<'a>;
 
@@ -800,10 +673,9 @@ where
     }
 }
 
-impl<'a, T, A> IntoIterator for &'a mut Soa<T, A>
+impl<'a, T> IntoIterator for &'a mut Soa<T>
 where
     T: Soars,
-    A: Allocator,
 {
     type Item = T::RefMut<'a>;
 
@@ -814,15 +686,12 @@ where
     }
 }
 
-impl<T, A> Clone for Soa<T, A>
+impl<T> Clone for Soa<T>
 where
     T: SoaClone,
-    A: Allocator + Clone,
 {
     fn clone(&self) -> Self {
-        let mut out = Self::with_capacity_in(self.len, self.alloc.clone());
-        out.extend(self.iter().map(SoaClone::soa_clone));
-        out
+        self.iter().map(SoaClone::soa_clone).collect()
     }
 
     fn clone_from(&mut self, source: &Self) {
@@ -831,10 +700,9 @@ where
     }
 }
 
-impl<T, A> Extend<T> for Soa<T, A>
+impl<T> Extend<T> for Soa<T>
 where
     T: Soars,
-    A: Allocator,
 {
     fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
         let iter = iter.into_iter();
@@ -851,7 +719,14 @@ where
     T: Soars,
 {
     fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
-        Self::from_iter_in(iter, Global)
+        let iter = iter.into_iter();
+        let (hint_min, hint_max) = iter.size_hint();
+        let cap = hint_max.unwrap_or(hint_min);
+        let mut out = Self::with_capacity(cap);
+        for item in iter {
+            out.push(item);
+        }
+        out
     }
 }
 
@@ -905,24 +780,19 @@ where
     }
 }
 
-impl<T, A> From<Soa<T, A>> for Vec<T, A>
+impl<T> From<Soa<T>> for Vec<T>
 where
     T: Soars,
-    A: Allocator + Clone,
 {
-    /// Allocate a `Vec<T>` with a clone of `value`'s allocator and fill it by
-    /// moving the contents of `value`.
-    fn from(value: Soa<T, A>) -> Self {
-        let mut out = Self::with_capacity_in(value.len(), value.allocator().clone());
-        out.extend(value);
-        out
+    /// Allocate a `Vec<T>` and fill it by moving the contents of `value`.
+    fn from(value: Soa<T>) -> Self {
+        value.into_iter().collect()
     }
 }
 
-impl<T, A> Debug for Soa<T, A>
+impl<T> Debug for Soa<T>
 where
     T: Soars,
-    A: Allocator,
     for<'a> T::Ref<'a>: Debug,
 {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -930,10 +800,9 @@ where
     }
 }
 
-impl<T, A> PartialOrd for Soa<T, A>
+impl<T> PartialOrd for Soa<T>
 where
     T: Soars,
-    A: Allocator,
     for<'a> T::Ref<'a>: PartialOrd,
 {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
@@ -941,10 +810,9 @@ where
     }
 }
 
-impl<T, A> Ord for Soa<T, A>
+impl<T> Ord for Soa<T>
 where
     T: Soars,
-    A: Allocator,
     for<'a> T::Ref<'a>: Ord,
 {
     fn cmp(&self, other: &Self) -> Ordering {
@@ -952,10 +820,9 @@ where
     }
 }
 
-impl<T, A> Hash for Soa<T, A>
+impl<T> Hash for Soa<T>
 where
     T: Soars,
-    A: Allocator,
     for<'a> T::Ref<'a>: Hash,
 {
     fn hash<H: Hasher>(&self, state: &mut H) {
@@ -972,10 +839,9 @@ where
     }
 }
 
-impl<T, A> AsRef<Slice<T>> for Soa<T, A>
+impl<T> AsRef<Slice<T>> for Soa<T>
 where
     T: Soars,
-    A: Allocator,
 {
     fn as_ref(&self) -> &Slice<T> {
         // SAFETY:
@@ -985,10 +851,9 @@ where
     }
 }
 
-impl<T, A> AsMut<Slice<T>> for Soa<T, A>
+impl<T> AsMut<Slice<T>> for Soa<T>
 where
     T: Soars,
-    A: Allocator,
 {
     fn as_mut(&mut self) -> &mut Slice<T> {
         // SAFETY:
@@ -998,30 +863,27 @@ where
     }
 }
 
-impl<T, A> AsRef<Self> for Soa<T, A>
+impl<T> AsRef<Self> for Soa<T>
 where
     T: Soars,
-    A: Allocator,
 {
     fn as_ref(&self) -> &Self {
         self
     }
 }
 
-impl<T, A> AsMut<Self> for Soa<T, A>
+impl<T> AsMut<Self> for Soa<T>
 where
     T: Soars,
-    A: Allocator,
 {
     fn as_mut(&mut self) -> &mut Self {
         self
     }
 }
 
-impl<T, A> Deref for Soa<T, A>
+impl<T> Deref for Soa<T>
 where
     T: Soars,
-    A: Allocator,
 {
     type Target = Slice<T>;
 
@@ -1030,40 +892,36 @@ where
     }
 }
 
-impl<T, A> DerefMut for Soa<T, A>
+impl<T> DerefMut for Soa<T>
 where
     T: Soars,
-    A: Allocator,
 {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.as_mut()
     }
 }
 
-impl<T, A> Borrow<Slice<T>> for Soa<T, A>
+impl<T> Borrow<Slice<T>> for Soa<T>
 where
     T: Soars,
-    A: Allocator,
 {
     fn borrow(&self) -> &Slice<T> {
         self.as_ref()
     }
 }
 
-impl<T, A> BorrowMut<Slice<T>> for Soa<T, A>
+impl<T> BorrowMut<Slice<T>> for Soa<T>
 where
     T: Soars,
-    A: Allocator,
 {
     fn borrow_mut(&mut self) -> &mut Slice<T> {
         self.as_mut()
     }
 }
 
-impl<T, A, R> PartialEq<R> for Soa<T, A>
+impl<T, R> PartialEq<R> for Soa<T>
 where
     T: Soars,
-    A: Allocator,
     R: AsSlice<Item = T> + ?Sized,
     for<'a> T::Ref<'a>: PartialEq,
 {
@@ -1072,18 +930,16 @@ where
     }
 }
 
-impl<T, A> Eq for Soa<T, A>
+impl<T> Eq for Soa<T>
 where
     T: Soars,
-    A: Allocator,
     for<'a> T::Ref<'a>: Eq,
 {
 }
 
-impl<T, A> AsSlice for Soa<T, A>
+impl<T> AsSlice for Soa<T>
 where
     T: Soars,
-    A: Allocator,
 {
     type Item = T;
 
@@ -1095,10 +951,9 @@ where
     }
 }
 
-impl<T, A> AsMutSlice for Soa<T, A>
+impl<T> AsMutSlice for Soa<T>
 where
     T: Soars,
-    A: Allocator,
 {
     fn as_mut_slice(&mut self) -> crate::SliceMut<'_, Self::Item> {
         // SAFETY:

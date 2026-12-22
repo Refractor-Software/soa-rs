@@ -2,7 +2,6 @@
 name = "soa-rs"
 version = "1.0.1"
 edition = "2024"
-rust-version = "1.100"
 license = "MIT"
 description = "A Vec-like structure-of-arrays container"
 homepage = "https://github.com/tim-harding/soa-rs"
